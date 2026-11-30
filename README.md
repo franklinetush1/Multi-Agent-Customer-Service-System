@@ -87,12 +87,6 @@ cp .env.example .env
 python config.py
 ```
 
-Expected output: Configuration table showing all resource names. Fields showing `(not yet created)` are expected - they are populated as each task is completed.
-
-### 3. Seed Initial Data (Optional)
-
-The workspace provisioner runs this automatically, but if needed manually:
-
 ```bash
 python infrastructure/seed_data.py
 ```
@@ -126,14 +120,6 @@ starter/
 └── tests/
     └── test_agent.py                      # Automated test suite
 ```
-
-### Files to Never Modify
-- `config.py` - Central configuration
-- `tests/test_agent.py` - Automated tests
-- `infrastructure/` - Pre-deployed resources
-- `src/agent_utils.py` - Terminal trace UI utilities
-- `src/bedrock_kb_retrieval.py` - KB retrieval helper
-- `src/demo.py` - Demo script
 
 
 
