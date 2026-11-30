@@ -1,0 +1,290 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Udacity Project - Enterprise Multi-Agent Architecture with Amazon Bedrock AgentCore
+  Infrastructure for DynamoDB, S3, S3 Vectors, IAM roles, and CloudWatch.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: udacity-agentcore
+Resources:
+
+  # ─────────────────────────────────────────────
+  # DYNAMODB - Application Data
+  # ─────────────────────────────────────────────
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${ProjectName}-orders
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: customer_id
+          AttributeType: S
+        - AttributeName: order_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: customer_id
+          KeyType: HASH
+        - AttributeName: order_id
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+
+  CustomersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${ProjectName}-customers
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: customer_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: customer_id
+          KeyType: HASH
+
+  WorkflowStateTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${ProjectName}-workflow-state
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: session_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: session_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  # ─────────────────────────────────────────────
+  # S3 - Policy Documents (KB data source + deployment artifacts)
+  # ─────────────────────────────────────────────
+  PolicyDocumentsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub
+        - '${ProjectName}-policy-docs-${AWS::AccountId}-${ShortUUID}'
+        - ShortUUID: !Select [0, !Split ['-', !Select [2, !Split ['/', !Ref 'AWS::StackId']]]]
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  # ─────────────────────────────────────────────
+  # S3 VECTORS - Knowledge Base backing store (Task 5)
+  # Renamed to V2 to force CloudFormation replacement
+  # ─────────────────────────────────────────────
+  VectorStoreBucketV2:
+    Type: AWS::S3Vectors::VectorBucket
+    Properties:
+      VectorBucketName: !Sub
+        - '${ProjectName}-vectors-${AWS::AccountId}-${ShortUUID}'
+        - ShortUUID: !Select [0, !Split ['-', !Select [2, !Split ['/', !Ref 'AWS::StackId']]]]
+
+  ReturnsVectorIndexV2:
+    Type: AWS::S3Vectors::Index
+    Properties:
+      VectorBucketArn: !GetAtt VectorStoreBucketV2.VectorBucketArn
+      IndexName: returns-policy-index
+      DataType: float32
+      Dimension: 1024
+      DistanceMetric: cosine
+      MetadataConfiguration:
+        NonFilterableMetadataKeys:
+          - AMAZON_BEDROCK_TEXT
+
+  ShippingVectorIndexV2:
+    Type: AWS::S3Vectors::Index
+    Properties:
+      VectorBucketArn: !GetAtt VectorStoreBucketV2.VectorBucketArn
+      IndexName: shipping-policy-index
+      DataType: float32
+      Dimension: 1024
+      DistanceMetric: cosine
+      MetadataConfiguration:
+        NonFilterableMetadataKeys:
+          - AMAZON_BEDROCK_TEXT
+
+  WarrantyVectorIndexV2:
+    Type: AWS::S3Vectors::Index
+    Properties:
+      VectorBucketArn: !GetAtt VectorStoreBucketV2.VectorBucketArn
+      IndexName: warranty-policy-index
+      DataType: float32
+      Dimension: 1024
+      DistanceMetric: cosine
+      MetadataConfiguration:
+        NonFilterableMetadataKeys:
+          - AMAZON_BEDROCK_TEXT
+
+  # ─────────────────────────────────────────────
+  # IAM - Role for AgentCore
+  # ─────────────────────────────────────────────
+  AgentCoreExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${ProjectName}-agentcore-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - bedrock.amazonaws.com
+                - bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: AgentCoreProjectPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # Bedrock model invocation + guardrail enforcement
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                  - bedrock:ApplyGuardrail
+                  - bedrock:GetGuardrail
+                Resource: "*"
+              # Bedrock Knowledge Base retrieval
+              - Effect: Allow
+                Action:
+                  - bedrock:Retrieve
+                  - bedrock:GetKnowledgeBase
+                Resource: "*"
+              # CloudFormation exports + caller identity - read by config.py
+              - Effect: Allow
+                Action:
+                  - cloudformation:ListExports
+                  - cloudformation:DescribeStacks
+                  - sts:GetCallerIdentity
+                Resource: "*"
+              # CloudWatch Logs - agent execution logs
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:CreateLogDelivery
+                  - logs:PutLogEvents
+                  - logs:DescribeLogGroups
+                  - logs:DescribeLogStreams
+                Resource: "*"
+              # X-Ray - distributed tracing
+              - Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                  - xray:GetSamplingRules
+                  - xray:GetSamplingTargets
+                Resource: "*"
+              # AgentCore Memory
+              - Effect: Allow
+                Action:
+                  - bedrock-agentcore:CreateEvent
+                  - bedrock-agentcore:GetEvent
+                  - bedrock-agentcore:ListEvents
+                  - bedrock-agentcore:GetMemory
+                  - bedrock-agentcore:ListMemories
+                  - bedrock-agentcore:RetrieveMemoryRecords
+                  - bedrock-agentcore:ListMemoryRecords
+                  - bedrock-agentcore:GetWorkloadAccessToken
+                  - bedrock-agentcore:GetWorkloadAccessTokenForJWT
+                  - bedrock-agentcore:GetWorkloadAccessTokenForUserId
+                Resource: "*"
+              # DynamoDB
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                Resource:
+                  - !GetAtt OrdersTable.Arn
+                  - !GetAtt CustomersTable.Arn
+                  - !GetAtt WorkflowStateTable.Arn
+              # S3
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                Resource:
+                  - !GetAtt PolicyDocumentsBucket.Arn
+                  - !Sub ${PolicyDocumentsBucket.Arn}/*
+              # S3 Vectors
+              - Effect: Allow
+                Action:
+                  - s3vectors:*
+                Resource: "*"
+
+  # ─────────────────────────────────────────────
+  # CLOUDWATCH - Log Groups
+  # ─────────────────────────────────────────────
+  AgentLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/bedrock/agentcore/${ProjectName}
+      RetentionInDays: 14
+
+# ─────────────────────────────────────────────
+# OUTPUTS
+# ─────────────────────────────────────────────
+Outputs:
+  OrdersTableName:
+    Value: !Ref OrdersTable
+    Export:
+      Name: !Sub ${ProjectName}-OrdersTable
+  CustomersTableName:
+    Value: !Ref CustomersTable
+    Export:
+      Name: !Sub ${ProjectName}-CustomersTable
+  WorkflowStateTableName:
+    Value: !Ref WorkflowStateTable
+    Export:
+      Name: !Sub ${ProjectName}-WorkflowStateTable
+  PolicyDocumentsBucketName:
+    Value: !Ref PolicyDocumentsBucket
+    Export:
+      Name: !Sub ${ProjectName}-PolicyBucket
+
+  # We keep the same export names so config.py doesn't break
+  VectorStoreBucketName:
+    Value: !Sub
+      - '${ProjectName}-vectors-${AWS::AccountId}-${ShortUUID}'
+      - ShortUUID: !Select [0, !Split ['-', !Select [2, !Split ['/', !Ref 'AWS::StackId']]]]
+    Export:
+      Name: !Sub ${ProjectName}-VectorBucket
+  VectorStoreBucketArn:
+    Value: !GetAtt VectorStoreBucketV2.VectorBucketArn
+    Export:
+      Name: !Sub ${ProjectName}-VectorBucketArn
+  ReturnsVectorIndexName:
+    Value: returns-policy-index
+    Export:
+      Name: !Sub ${ProjectName}-ReturnsVectorIndex
+  ShippingVectorIndexName:
+    Value: shipping-policy-index
+    Export:
+      Name: !Sub ${ProjectName}-ShippingVectorIndex
+  WarrantyVectorIndexName:
+    Value: warranty-policy-index
+    Export:
+      Name: !Sub ${ProjectName}-WarrantyVectorIndex
+
+  AgentCoreRoleArn:
+    Value: !GetAtt AgentCoreExecutionRole.Arn
+    Export:
+      Name: !Sub ${ProjectName}-AgentCoreRoleArn
+  AgentLogGroupName:
+    Value: !Ref AgentLogGroup
+    Export:
+      Name: !Sub ${ProjectName}-AgentLogGroup
