@@ -1,9 +1,8 @@
 """
 test_agent.py
 =============
-Test suite for the Udacity AgentCore Project.
 
-Run after each task to validate your implementation:
+Run to validate:
   python tests/test_agent.py task2    # Test multi-agent orchestration
   python tests/test_agent.py task3    # Test AgentCore deployment + guardrails
   python tests/test_agent.py task4    # Test memory
@@ -11,7 +10,7 @@ Run after each task to validate your implementation:
   python tests/test_agent.py task6    # Test observability
   python tests/test_agent.py all      # Run all tests
 
-Every check in Tasks 3-6 reads real state back from AWS (guardrail policy
+Every check reads real state back from AWS (guardrail policy
 values, runtime status and environment, memory resource, Knowledge Base
 storage, X-Ray / CloudWatch configuration). Nothing is mocked or assumed.
 """
@@ -759,8 +758,7 @@ if __name__ == '__main__':
 
     if score['earned'] == score['possible']:
         print(f"  {Colors.GREEN}{Colors.BOLD}🎉 Perfect score! All tasks complete.{Colors.RESET}")
-    elif score['earned'] >= score['possible'] * 0.7:
-        print(f"  {Colors.YELLOW}{Colors.BOLD}Good progress! Review failed checks above.{Colors.RESET}")
     else:
-        print(f"  {Colors.RED}Keep going - re-read the TODO comments carefully.{Colors.RESET}")
+        print(f"  {Colors.YELLOW}{Colors.BOLD} Review failed checks.{Colors.RESET}")
+   
     print()
